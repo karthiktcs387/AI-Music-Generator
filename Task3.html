@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Music Generator</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #111827; /* Dark background */
+        }
+        .control-knob {
+            transition: transform 0.2s;
+        }
+        .note-visualizer-bar {
+            transition: all 0.1s ease-in-out;
+            background-color: #3b82f6; /* Blue */
+            width: 10px;
+            margin: 0 2px;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white flex items-center justify-center min-h-screen">
+
+    <div class="w-full max-w-2xl mx-auto bg-gray-800 rounded-2xl shadow-2xl p-8 text-center">
+        <!-- Header -->
+        <div class="mb-8">
+            <h1 class="text-4xl font-bold text-white tracking-tight">AI Music Generator</h1>
+            <p class="text-gray-400 mt-2">Generate unique melodies with a simple AI model.</p>
+        </div>
+
+        <!-- Note Visualizer -->
+        <div id="note-visualizer" class="h-24 w-full bg-gray-700 rounded-lg flex items-end justify-center p-2 mb-8">
+            <!-- Bars will be generated here -->
+        </div>
+
+        <!-- Controls -->
+        <div class="flex items-center justify-center space-x-8 mb-8">
+            <button id="generate-btn" class="bg-blue-600 text-white font-bold py-4 px-8 rounded-full hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-400 transition-transform transform hover:scale-105 text-lg">
+                <i class="fas fa-magic mr-2"></i> Generate New Melody
+            </button>
+            <button id="play-btn" class="bg-green-600 text-white font-bold w-20 h-20 rounded-full flex items-center justify-center text-3xl hover:bg-green-700 focus:outline-none focus:ring-4 focus:ring-green-400 transition-transform transform hover:scale-110 disabled:bg-gray-500 disabled:cursor-not-allowed" disabled>
+                <i id="play-icon" class="fas fa-play"></i>
+            </button>
+        </div>
+        
+        <!-- Tempo Slider -->
+        <div class="w-full max-w-sm mx-auto">
+            <label for="tempo-slider" class="block mb-2 text-sm font-medium text-gray-300">Tempo: <span id="tempo-value">120</span> BPM</label>
+            <input id="tempo-slider" type="range" min="60" max="180" value="120" class="w-full h-2 bg-gray-600 rounded-lg appearance-none cursor-pointer">
+        </div>
+    </div>
+
+    <!-- Tone.js for web audio - Placed here to ensure it loads before our script runs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.min.js"></script>
+
+    <script>
+        // --- DOM Element References ---
+        const generateBtn = document.getElementById('generate-btn');
+        const playBtn = document.getElementById('play-btn');
+        const playIcon = document.getElementById('play-icon');
+        const tempoSlider = document.getElementById('tempo-slider');
+        const tempoValue = document.getElementById('tempo-value');
+        const visualizer = document.getElementById('note-visualizer');
+
+        // --- AI & Music Generation Logic ---
+        let generatedSequence = null;
+        let isPlaying = false;
+        
+        // A simple C Major Pentatonic scale for pleasant-sounding melodies
+        const scale = ['C4', 'D4', 'E4', 'G4', 'A4', 'C5', 'D5', 'E5'];
+
+        // Markov Chain model: defines the probability of transitioning from one note to another.
+        // This is our simple "AI" that learns patterns.
+        const transitionMatrix = {
+            'C4': {'D4': 0.5, 'E4': 0.3, 'G4': 0.2},
+            'D4': {'C4': 0.2, 'E4': 0.5, 'A4': 0.3},
+            'E4': {'D4': 0.4, 'G4': 0.4, 'C5': 0.2},
+            'G4': {'A4': 0.6, 'E4': 0.4},
+            'A4': {'G4': 0.5, 'C5': 0.5},
+            'C5': {'D5': 0.5, 'A4': 0.5},
+            'D5': {'C5': 0.4, 'E5': 0.6},
+            'E5': {'D5': 0.7, 'G4': 0.3}
+        };
+
+        /**
+         * Chooses the next note based on the current note and the transition matrix.
+         * @param {string} currentNote The note just played.
+         * @returns {string} The next note.
+         */
+        function getNextNote(currentNote) {
+            const transitions = transitionMatrix[currentNote];
+            if (!transitions) return scale[Math.floor(Math.random() * scale.length)]; // Fallback for safety
+            const rand = Math.random();
+            let cumulativeProb = 0;
+            for (const note in transitions) {
+                cumulativeProb += transitions[note];
+                if (rand < cumulativeProb) {
+                    return note;
+                }
+            }
+            return scale[Math.floor(Math.random() * scale.length)]; // Fallback
+        }
+
+        /**
+         * Generates a new sequence of notes using the Markov chain.
+         */
+        function generateMelody() {
+            if (isPlaying) {
+                togglePlayback(); // Stop playback if a new melody is generated
+            }
+            const sequenceLength = 32; // 32 notes long
+            let melody = [scale[0]]; // Start with C4
+
+            for (let i = 1; i < sequenceLength; i++) {
+                const lastNote = melody[i - 1];
+                melody.push(getNextNote(lastNote));
+            }
+            
+            // Re-map for Tone.js Part object
+            generatedSequence = melody.map((note, i) => {
+                 return { time: i * 0.25, note: note, duration: "8n" };
+            });
+
+            playBtn.disabled = false;
+            updateVisualizer(melody);
+        }
+        
+        function updateVisualizer(melody) {
+            visualizer.innerHTML = '';
+            melody.forEach(note => {
+                const bar = document.createElement('div');
+                bar.classList.add('note-visualizer-bar');
+                // Height based on note pitch (simple mapping)
+                const pitchIndex = scale.indexOf(note);
+                const height = 20 + (pitchIndex >= 0 ? pitchIndex * 8 : 4 * 8); // Handle potential fallback notes
+                bar.style.height = `${height}px`;
+                visualizer.appendChild(bar);
+            });
+        }
+
+        // --- Audio Playback (Tone.js) ---
+
+        // Create a simple synth
+        const synth = new Tone.Synth({
+            oscillator: { type: 'fmsine' },
+            envelope: { attack: 0.05, decay: 0.2, sustain: 0.2, release: 0.5 }
+        }).toDestination();
+
+        let musicPart;
+        
+        /**
+         * Plays or stops the generated music sequence.
+         */
+        async function togglePlayback() {
+            if (!generatedSequence) return;
+            
+            // Ensure audio context is started by user interaction
+            await Tone.start();
+
+            if (isPlaying) {
+                // Stop the music
+                Tone.Transport.stop();
+                playIcon.classList.remove('fa-stop');
+                playIcon.classList.add('fa-play');
+                isPlaying = false;
+            } else {
+                // Play the music
+                if (musicPart) {
+                    musicPart.dispose();
+                }
+                
+                musicPart = new Tone.Part((time, value) => {
+                    synth.triggerAttackRelease(value.note, value.duration, time);
+                    // Visual feedback
+                    Tone.Draw.schedule(() => {
+                        const allBars = visualizer.querySelectorAll('.note-visualizer-bar');
+                        allBars.forEach(b => b.style.backgroundColor = '#3b82f6'); // Reset color
+                        const activeIndex = Math.floor(musicPart.progress * allBars.length);
+                        if (allBars[activeIndex]) {
+                             allBars[activeIndex].style.backgroundColor = '#a78bfa'; // Highlight color
+                        }
+                    }, time);
+
+                }, generatedSequence).start(0);
+
+                musicPart.loop = false; // Don't loop
+                Tone.Transport.start();
+                
+                playIcon.classList.remove('fa-play');
+                playIcon.classList.add('fa-stop');
+                isPlaying = true;
+
+                // Reset button when sequence finishes
+                Tone.Transport.on('stop', () => {
+                    playIcon.classList.remove('fa-stop');
+                    playIcon.classList.add('fa-play');
+                    isPlaying = false;
+                    const allBars = visualizer.querySelectorAll('.note-visualizer-bar');
+                    allBars.forEach(b => b.style.backgroundColor = '#3b82f6');
+                });
+            }
+        }
+        
+        function updateTempo() {
+            const bpm = tempoSlider.value;
+            if(Tone && Tone.Transport) {
+                Tone.Transport.bpm.value = bpm;
+            }
+            tempoValue.textContent = bpm;
+        }
+
+        // --- Event Listeners ---
+        generateBtn.addEventListener('click', generateMelody);
+        playBtn.addEventListener('click', togglePlayback);
+        tempoSlider.addEventListener('input', updateTempo);
+
+        // --- Initial State ---
+        generateMelody(); // Generate a melody on load
+        updateTempo();
+
+    </script>
+</body>
+</html>
+
